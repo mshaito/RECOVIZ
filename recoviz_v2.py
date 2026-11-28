@@ -1,4 +1,4 @@
-# BEGINNER READING GUIDE (RECOVIZ 2.1.0). Run this file with streamlit run recoviz_v2.py, not by
+# BEGINNER READING GUIDE (RECOVIZ 2.1.1). Run this file with streamlit run recoviz_v2.py, not by
 # executing individual functions. Streamlit reruns the script from top to bottom after most widget
 # interactions. Start by reading the imports, data loaders, feature builder, ranking functions,
 # then the page router at the bottom. The seven page functions connect the calculations to the
@@ -8,7 +8,7 @@
 # the county the user selects; peers are other counties ranked by distance. NaN means missing
 # numeric data, not zero. Comments explain the existing program only; they do not change
 # execution.
-# RECOVIZ 2.1.0 | Beginner-documented interface edition
+# RECOVIZ 2.1.1 | Beginner-documented interface edition
 # Read README.md, USER_GUIDE.md and DEVELOPER_GUIDE.md before modifying the application.
 # Comments describe the current implementation; the historical header below is retained for provenance.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -57,6 +57,38 @@ import streamlit as st
 # and layout.
 import plotly.express as px
 import plotly.graph_objects as go
+# RECOVIZ 2.1.1: explicit chart styling, independent of Streamlit theme.
+import plotly.io as pio
+pio.templates.default = "plotly_white"
+px.defaults.template = "plotly_white"
+_CLUSTER_COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9", "#6A3D9A", "#8C564B", "#B59B00", "#17BECF", "#E377C2", "#505050"]
+
+def _cluster_style(labels):
+    order = sorted(set(map(str, labels)), key=int)
+    palette = _CLUSTER_COLORS + list(px.colors.qualitative.Dark24)
+    return order, {label: ("#999999" if label == "-1" else palette[int(label) % len(palette)]) for label in order}
+
+def _projection_style(fig, method):
+    fig.update_layout(template="plotly_white", paper_bgcolor="white", plot_bgcolor="white",
+                      font=dict(color="#263746"), legend_title_text="Cluster" if any(t.legendgroup not in (None, "", "Other", "Focused") for t in fig.data) else "Selection")
+    fig.update_xaxes(title_text=f"{method} Dimension 1", zeroline=False, showgrid=True, gridcolor="#E6E6E6", automargin=True)
+    fig.update_yaxes(title_text=f"{method} Dimension 2", zeroline=False, showgrid=True, gridcolor="#E6E6E6", automargin=True)
+    return fig
+
+def _county_labels(gaz, ids):
+    names = gaz.drop_duplicates("GEOID").copy()
+    names["GEOID"] = names["GEOID"].astype(str).str.zfill(5)
+    lookup = dict(zip(names["GEOID"], names["NAME"].astype(str) + ", " + names["USPS"].astype(str)))
+    return [lookup.get(str(fid).zfill(5), str(fid).zfill(5)) for fid in ids]
+
+def _publication_figure(fig):
+    # Convert Cartesian WebGL traces to SVG traces for true vector scatter exports.
+    spec = fig.to_dict()
+    for trace in spec["data"]:
+        if trace.get("type") == "scattergl":
+            trace["type"] = "scatter"
+    return go.Figure(spec)
+
 
 # Optional libraries (graceful fallbacks)
 # Optional dependencies are imported inside try/except blocks so a missing package does not
@@ -263,7 +295,7 @@ def app_branding():
     st.title("🧭 RECOVIZ: Explainable Public Health Visual Analytics")
     st.markdown("*County recommendations, temporal similarity and robustness analysis*")
     st.markdown("👨‍💻 **Developed by [Mohammad Shaito, Ph.D.](https://sites.google.com/view/mohammad-shaito/home)**")
-    st.caption("Version 2.1.0 | Historical U.S. county data")
+    st.caption("Version 2.1.1 | Historical U.S. county data")
 
 def page_header(section_name: str):
     col_h, col_i = st.columns([0.9, 0.1])
@@ -818,7 +850,7 @@ def plot_choropleth(peers_list: List[Tuple[str, float]], gaz: pd.DataFrame,
 # county identifiers.
 # BEGINNER: def defines a reusable function. Inputs: X, idx, method, highlight. Indented
 # statements form its body; return (when present) sends the result back to the caller.
-def plot_projection_timeseries(X: pd.DataFrame, idx: pd.DataFrame, method: str, highlight: str) -> go.Figure:
+def plot_projection_timeseries(X: pd.DataFrame, idx: pd.DataFrame, method: str, highlight: str, gaz=None) -> go.Figure:
     if method == "UMAP" and HAS_UMAP:
         reducer = umap.UMAP(n_neighbors=15, min_dist=0.1, random_state=42)
         Z = reducer.fit_transform(X.values.astype(np.float32))
@@ -828,12 +860,18 @@ def plot_projection_timeseries(X: pd.DataFrame, idx: pd.DataFrame, method: str, 
     else:
         raise RuntimeError(f"{method} not available")
     d = pd.DataFrame(Z, columns=["x","y"]); d["FIPS"] = X.index.astype(str).to_numpy()
+    d["County"] = _county_labels(gaz, d["FIPS"]) if gaz is not None else d["FIPS"]
     d["Selection"] = np.where(d["FIPS"] == highlight, "Focused", "Other")
-    fig = px.scatter(d, x="x", y="y", color="Selection", hover_name="FIPS",
+    fig = px.scatter(d, x="x", y="y", color="Selection", hover_name="County", hover_data={"FIPS": True},
                      color_discrete_map={"Other":"#0068c9", "Focused":"#d62728"},
                      category_orders={"Selection":["Other","Focused"]},
                      title=f"{method} Projection", height=DEFAULT_HEIGHT)
-    fig.update_traces(marker=dict(size=13, symbol="diamond", line=dict(width=2,color="white")), selector=dict(name="Focused"))
+    fig.update_traces(marker=dict(size=5, opacity=.55), selector=dict(name="Other"))
+    fig.update_traces(marker=dict(size=13, symbol="diamond", opacity=1, line=dict(width=2,color="white")), selector=dict(name="Focused"))
+    for trace in fig.data:
+        if trace.name == "Focused":
+            trace.name = "Focused: " + str(d.loc[d["FIPS"] == highlight, "County"].iloc[0])
+    _projection_style(fig, method)
     fig.update_layout(margin=dict(l=40, r=30, t=60, b=40), legend_title_text="Selection")
     return fig
 
@@ -875,7 +913,14 @@ def fig_download_buttons(fig: go.Figure, prefix: str) -> None:
                 ("pdf", "application/pdf", 2),
             ):
                 try:
-                    image_bytes = fig.to_image(format=fmt, scale=scale)
+                    export_fig = _publication_figure(fig) if fmt in ("svg", "pdf") else go.Figure(fig)
+                    if fmt == "png":
+                        # Preserve the intended aspect ratio; make at least 3000 px wide.
+                        w = int(export_fig.layout.width or 1000)
+                        h = int(export_fig.layout.height or 480)
+                        image_bytes = export_fig.to_image(format=fmt, width=w, height=h, scale=max(3, 3000 / w))
+                    else:
+                        image_bytes = export_fig.to_image(format=fmt, scale=1)
                     st.download_button(
                         f"Download {fmt.upper()}", data=image_bytes,
                         file_name=f"{prefix}.{fmt}", mime=mime,
@@ -1070,7 +1115,7 @@ def guided_table(df, table_id, **kwargs):
 # Everything inside this indented with block is rendered in the sidebar rather than the main page.
 with st.sidebar:
     st.session_state.pop("active_analysis", None)
-    st.title("RECOVIZ 2.1.0")
+    st.title("RECOVIZ 2.1.1")
     st.header("Step 1: Choose a workspace")
     st.markdown("Click a section to open its workspace. The highlighted button shows your current section. Select the ℹ️ icon beside any section for instructions. Use the settings below to customize your analysis.")
 
@@ -1479,7 +1524,7 @@ def page_peer_finder():
             fig_bar.update_traces(hovertemplate="%{x}<br>%{y}<br>%{customdata}",
                                   customdata=[FEATURE_INFO.get(f, "") for f in df_bar["feature"]])
             fig_bar.update_layout(height=DEFAULT_HEIGHT, margin=dict(l=40, r=30, t=60, b=40))
-            st.plotly_chart(fig_bar, width="stretch")
+            st.plotly_chart(fig_bar, width="stretch", theme=None)
             fig_download_buttons(fig_bar, f"overlay_features_{sel_fips}_vs_{peer_fips}")
             
             # --- Legend for Feature Comparison ---
@@ -1517,7 +1562,7 @@ def page_peer_finder():
                 st.markdown("## Epidemic overlay (available outcomes)")
                 top_peer_fips = peers_named["FIPS"].tolist()[: min(5, len(peers_named))]
                 fig_ts = plot_timeseries_overlay(nyt_w, sel_fips, top_peer_fips)
-                st.plotly_chart(fig_ts, width="stretch")
+                st.plotly_chart(fig_ts, width="stretch", theme=None)
                 fig_download_buttons(fig_ts, f"overlay_timeseries_{sel_fips}")
             else:
                 st.info("Epidemic overlay hidden — no matching data for selected county or peers.")
@@ -1539,7 +1584,7 @@ def page_peer_finder():
         st.markdown("## Peer County Map (similarity distance)")
         map_view = st.radio("Map view", ["US National View", "Zoom to Peer Counties"], horizontal=True, help="National view includes all mapped peers; locations outside the contiguous US trigger an expanded view.")
         fig_map = plot_choropleth(peers, gaz, title="Peer Counties: Similarity Distance", focus_fips=sel_fips, map_view=map_view)
-        st.plotly_chart(fig_map, width="stretch", config={"scrollZoom": True, "displaylogo": False})
+        st.plotly_chart(fig_map, width="stretch", config={"scrollZoom": True, "displaylogo": False}, theme=None)
         st.caption("Lower similarity distances indicate closer feature profiles. Geographic outlines: Natural Earth and historical Basemap US county data (dissolved to states). County centers: US Census Gazetteer. Coordinate view may stretch with screen width; not an equal-area map.")
         fig_download_buttons(fig_map, f"peer_map_{sel_fips}")
         
@@ -1584,7 +1629,7 @@ def page_2d_explorer():
             st.warning("Projection disabled. Choose UMAP or PCA in the sidebar.")
             return
 
-        #fig_proj = plot_projection_timeseries(X_df, idx_df, proj_method, highlight=sel_fips)
+        #fig_proj = plot_projection_timeseries(X_df, idx_df, proj_method, highlight=sel_fips, gaz=gaz)
         #st.plotly_chart(fig_proj, width="stretch")
         #fig_download_buttons(fig_proj, f"projection_{proj_method.lower()}_{sel_fips}")
         
@@ -1614,18 +1659,20 @@ def page_2d_explorer():
                     # Filter to focus + neighbors
                     X_focus = X_df.loc[nearest_ids]
                     idx_focus = pd.DataFrame({"FIPS": nearest_ids})
-                    fig_proj = plot_projection_timeseries(X_focus, idx_focus, proj_method, highlight=sel_fips)
+                    fig_proj = plot_projection_timeseries(X_focus, idx_focus, proj_method, highlight=sel_fips, gaz=gaz)
 
                     st.caption(f"Viewing nearest 200 counties around **{sel_fips}**.")
             except Exception as e:
                 st.info(f"Focus view unavailable ({e}). Using global view instead.")
-                fig_proj = plot_projection_timeseries(X_df, idx_df, proj_method, highlight=sel_fips)
+                fig_proj = plot_projection_timeseries(X_df, idx_df, proj_method, highlight=sel_fips, gaz=gaz)
         else:
              # Global default
-            fig_proj = plot_projection_timeseries(X_df, idx_df, proj_method, highlight=sel_fips)
+            fig_proj = plot_projection_timeseries(X_df, idx_df, proj_method, highlight=sel_fips, gaz=gaz)
 
         # Show chart
-        st.plotly_chart(fig_proj, width="stretch")
+        if fig_proj is None:
+            fig_proj = plot_projection_timeseries(X_df, idx_df, proj_method, highlight=sel_fips, gaz=gaz)
+        st.plotly_chart(fig_proj, width="stretch", theme=None)
         fig_download_buttons(fig_proj, f"projection_{proj_method.lower()}_{sel_fips}")
         
         # --- Explanation of color meaning (small user guide) ---
@@ -1636,7 +1683,7 @@ def page_2d_explorer():
             <b>Legend:</b><br>
             <span style='color:#1f77b4;'>● Other</span> — all other U.S. counties plotted in the same 2D feature space.<br>
             <span style='color:#d62728;'>◆ Focused</span> — your selected county, highlighted to show its relative location.<br><br>
-             <b>Note:</b> The <i>x</i> and <i>y</i> axes represent abstract similarity dimensions derived from all features 
+             <b>Note:</b> The two labeled projection axes represent abstract similarity dimensions derived from all features 
             (COVID-19 cases and deaths, plus optional verified ILI and health indicators). They do <u>not</u> correspond to geographic coordinates.
             </div>
             """,
@@ -1659,9 +1706,21 @@ def page_2d_explorer():
                 labels = hdbscan.HDBSCAN(min_cluster_size=25).fit_predict(X_df.values.astype(np.float32))
                 d = pd.DataFrame(Z, columns=["x","y"]); d["cluster"] = labels.astype(int).astype(str)
                 d["FIPS"] = idx_df["FIPS"].values
-                fig_hdb = px.scatter(d, x="x", y="y", color="cluster",
+                d["County"] = _county_labels(gaz, d["FIPS"])
+                order, colors = _cluster_style(d["cluster"])
+                fig_hdb = px.scatter(d, x="x", y="y", color="cluster", hover_name="County", hover_data={"FIPS": True},
+                                     category_orders={"cluster": order}, color_discrete_map=colors,
                                      title="Recommender projection with HDBSCAN clusters")
-                st.plotly_chart(fig_hdb, width="stretch")
+                fig_hdb.update_traces(marker=dict(size=5, opacity=.65))
+                _projection_style(fig_hdb, proj_method)
+                foc = d[d["FIPS"] == sel_fips]
+                if not foc.empty:
+                    fig_hdb.add_trace(go.Scatter(x=foc["x"], y=foc["y"], mode="markers",
+                        marker=dict(size=15, symbol="circle-open", color="#D62728", line=dict(width=3)),
+                        name="Focused: " + str(foc["County"].iloc[0]), text=foc["County"],
+                        customdata=foc[["FIPS"]].to_numpy(),
+                        hovertemplate="%{text}<br>FIPS: %{customdata[0]}<extra></extra>"))
+                st.plotly_chart(fig_hdb, width="stretch", theme=None)
                 fig_download_buttons(fig_hdb, "recommender_hdbscan")
             except Exception:
                 st.info("HDBSCAN plotting failed (library missing or small sample).")
@@ -1718,26 +1777,34 @@ def page_clustering():
 
         d2 = pd.DataFrame(Z, columns=["x","y"])
         d2["fips"] = M["fips"].values
+        d2["County"] = M["county_name"].astype(str).values + ", " + M["state_abbr"].astype(str).values
         color_arg = None
         if clusters is not None:
             d2["cluster"] = clusters.astype(int).astype(str)
             color_arg = "cluster"
         d2["is_focus"] = (d2["fips"] == sel_fips)
 
+        order, colors = _cluster_style(d2["cluster"]) if color_arg else ([], {})
         fig_proj2 = px.scatter(
-            d2, x="x", y="y", color=color_arg,
+            d2, x="x", y="y", color=color_arg, hover_name="County", hover_data={"fips": True},
+            category_orders={"cluster": order} if color_arg else {}, color_discrete_map=colors,
+            color_discrete_sequence=_CLUSTER_COLORS,
             title=f"{used} projection of Gazetteer features; closer points ≈ more similar.",
             height=DEFAULT_HEIGHT
         )
+        fig_proj2.update_traces(marker=dict(size=5, opacity=.65))
+        _projection_style(fig_proj2, used)
         foc = d2[d2["is_focus"]]
         if not foc.empty:
             fig_proj2.add_trace(go.Scatter(
                 x=foc["x"], y=foc["y"], mode="markers",
-                marker=dict(size=14, line=dict(width=2, color="red"), color="rgba(0,0,0,0)"),
-                name="Focused county"
+                marker=dict(size=15, symbol="circle-open", line=dict(width=3, color="#D62728"), color="#D62728"),
+                name="Focused: " + str(foc["County"].iloc[0]),
+                text=foc["County"], customdata=foc[["fips"]].to_numpy(),
+                hovertemplate="%{text}<br>FIPS: %{customdata[0]}<br>x: %{x:.3f}<br>y: %{y:.3f}<extra></extra>"
             ))
-        fig_proj2.update_layout(margin=dict(l=40, r=30, t=60, b=40))
-        st.plotly_chart(fig_proj2, width="stretch")
+        fig_proj2.update_layout(margin=dict(l=40, r=30, t=60, b=40), legend_title_text="Cluster" if color_arg else "Selection")
+        st.plotly_chart(fig_proj2, width="stretch", theme=None)
         fig_download_buttons(fig_proj2, f"projection_gaz_{used.lower()}")
         
         # --- Dynamic legend for clustering page ---
@@ -1750,7 +1817,7 @@ def page_clustering():
             Each color represents a <b>KMeans cluster</b> of counties with similar geographic (Gazetteer) features
             such as land area, water area, latitude, and longitude.<br>
             <span style='color:red;'>○ Focused county</span> — the county you selected from the dropdown.<br><br>
-            <b>Note:</b> The <i>x</i> and <i>y</i> axes represent <u>abstract similarity dimensions</u> derived from
+            <b>Note:</b> The two labeled projection axes represent <u>abstract similarity dimensions</u> derived from
             the <b>{legend_method}</b> projection of Gazetteer features. They do <u>not</u> correspond to physical map coordinates.<br>
             The cluster layout remains fixed; only the highlighted county changes when you make a new selection.
             </div>
@@ -1891,7 +1958,7 @@ def explain_peer_ui(X, focus, peers):
     group = v.groupby([feature_group(c) for c in v.index]).sum().rename_axis('group').reset_index(name='contribution')
     st.metric('Feature-space distance', f'{d.loc[peer]:.4f}')
     st.caption('Lower is closer. Contributions sum to squared Euclidean distance, Manhattan distance, or cosine distance, respectively. They are differences, not causal explanations or probabilities.')
-    st.plotly_chart(px.bar(group,x='group',y='contribution'), width='stretch')
+    st.plotly_chart(px.bar(group,x='group',y='contribution'), width='stretch', theme=None)
     detail = pd.DataFrame({'feature':v.index,'focus_z':X.loc[focus].values,'peer_z':X.loc[peer].values,'contribution':v.values}).sort_values('contribution',ascending=False)
     guided_table(detail, 'feature_explanation', width='stretch'); csv_export(detail,'feature_explanation')
 
@@ -2200,10 +2267,10 @@ def page_robustness():
             fig=px.bar(chart,x='percent',y='county',orientation='h',text=chart.percent.map(lambda v:f'{v:.0f}%'),hover_data=['FIPS','retained_trials','total_trials'],labels={'percent':'Peer retention (%)','county':'County'})
             fig.update_layout(height=max(430,35*len(chart)+100),xaxis=dict(range=[0,100],ticksuffix='%'),yaxis=dict(autorange='reversed'),margin=dict(l=15,r=25,t=25,b=35))
             fig.update_traces(textposition='inside')
-            st.plotly_chart(fig,width='stretch'); fig_download_buttons(fig,'robustness_retention')
+            st.plotly_chart(fig,width='stretch', theme=None); fig_download_buttons(fig,'robustness_retention')
             hist=px.histogram(trials,x='Jaccard',nbins=20,labels={'Jaccard':'Jaccard overlap'})
             hist.update_layout(xaxis_range=[0,1],yaxis_title='Scenario count')
-            st.plotly_chart(hist,width='stretch'); fig_download_buttons(hist,'robustness_jaccard')
+            st.plotly_chart(hist,width='stretch', theme=None); fig_download_buttons(hist,'robustness_jaccard')
             guided_table(trials,'robustness_trials',width='stretch')
             csv_export(trials,'robustness_trials'); csv_export(named,'peer_retention')
             csv_export(pd.DataFrame([{'focus':focus,'start':str(weeks[0].date()),'end':str(weeks[-1].date()),'counties':cohort_size,'metric':metric,'k':k,'weights':str(weights),'peer_ids':','.join(baseline),'seed':42,'per_100k':st.session_state.get('percap',False),'coverage':st.session_state.get('coverage',.6),'active_groups':','.join(sorted(active))}]),'robustness_baseline')
