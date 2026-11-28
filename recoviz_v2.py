@@ -1,4 +1,4 @@
-# BEGINNER READING GUIDE (RECOVIZ 2.1.1). Run this file with streamlit run recoviz_v2.py, not by
+# BEGINNER READING GUIDE (RECOVIZ 2.1.2). Run this file with streamlit run recoviz_v2.py, not by
 # executing individual functions. Streamlit reruns the script from top to bottom after most widget
 # interactions. Start by reading the imports, data loaders, feature builder, ranking functions,
 # then the page router at the bottom. The seven page functions connect the calculations to the
@@ -8,7 +8,7 @@
 # the county the user selects; peers are other counties ranked by distance. NaN means missing
 # numeric data, not zero. Comments explain the existing program only; they do not change
 # execution.
-# RECOVIZ 2.1.1 | Beginner-documented interface edition
+# RECOVIZ 2.1.2 | Beginner-documented interface edition
 # Read README.md, USER_GUIDE.md and DEVELOPER_GUIDE.md before modifying the application.
 # Comments describe the current implementation; the historical header below is retained for provenance.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -57,7 +57,7 @@ import streamlit as st
 # and layout.
 import plotly.express as px
 import plotly.graph_objects as go
-# RECOVIZ 2.1.1: explicit chart styling, independent of Streamlit theme.
+# RECOVIZ 2.1.2: explicit chart styling, independent of Streamlit theme.
 import plotly.io as pio
 pio.templates.default = "plotly_white"
 px.defaults.template = "plotly_white"
@@ -295,7 +295,7 @@ def app_branding():
     st.title("🧭 RECOVIZ: Explainable Public Health Visual Analytics")
     st.markdown("*County recommendations, temporal similarity and robustness analysis*")
     st.markdown("👨‍💻 **Developed by [Mohammad Shaito, Ph.D.](https://sites.google.com/view/mohammad-shaito/home)**")
-    st.caption("Version 2.1.1 | Historical U.S. county data")
+    st.caption("Version 2.1.2 | Historical U.S. county data")
 
 def page_header(section_name: str):
     col_h, col_i = st.columns([0.9, 0.1])
@@ -893,7 +893,7 @@ def fig_download_buttons(fig: go.Figure, prefix: str) -> None:
             data=fig.to_html(full_html=True, include_plotlyjs="cdn").encode("utf-8"),
             file_name=f"{prefix}.html",
             mime="text/html",
-            key=_unique_key("dl", prefix, "html"),
+            key=_unique_key("dl", prefix, "html"), on_click="ignore",
         )
         chrome_available = any(shutil.which(name) for name in (
             "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"
@@ -906,28 +906,36 @@ def fig_download_buttons(fig: go.Figure, prefix: str) -> None:
             )
             return
 
+        # Keep one prepared figure per export panel in this browser session.
+        # A changed figure invalidates its old bytes, preventing stale downloads.
+        state_key = _unique_key("export_state", prefix.split("_")[0] + "_" + prefix.split("_")[1] if "_" in prefix else prefix)
+        signature = hashlib.sha256((prefix + fig.to_json()).encode("utf-8")).hexdigest()
+        prepared = st.session_state.get(state_key, {})
+        if prepared.get("signature") != signature:
+            prepared = {}
         if st.button("Prepare PNG, SVG and PDF downloads", key=_unique_key("prepare", prefix)):
-            for fmt, mime, scale in (
-                ("png", "image/png", 2),
-                ("svg", "image/svg+xml", 1),
-                ("pdf", "application/pdf", 2),
-            ):
-                try:
-                    export_fig = _publication_figure(fig) if fmt in ("svg", "pdf") else go.Figure(fig)
-                    if fmt == "png":
-                        # Preserve the intended aspect ratio; make at least 3000 px wide.
-                        w = int(export_fig.layout.width or 1000)
-                        h = int(export_fig.layout.height or 480)
-                        image_bytes = export_fig.to_image(format=fmt, width=w, height=h, scale=max(3, 3000 / w))
-                    else:
-                        image_bytes = export_fig.to_image(format=fmt, scale=1)
-                    st.download_button(
-                        f"Download {fmt.upper()}", data=image_bytes,
-                        file_name=f"{prefix}.{fmt}", mime=mime,
-                        key=_unique_key("dl", prefix, fmt),
-                    )
-                except Exception as exc:
-                    st.warning(f"{fmt.upper()} export unavailable: {exc}")
+            prepared = {"signature": signature, "files": {}, "errors": {}}
+            with st.spinner("Preparing publication figures..."):
+                for fmt in ("png", "svg", "pdf"):
+                    try:
+                        export_fig = _publication_figure(fig) if fmt in ("svg", "pdf") else go.Figure(fig)
+                        if fmt == "png":
+                            w = int(export_fig.layout.width or 1000)
+                            h = int(export_fig.layout.height or 480)
+                            image_bytes = export_fig.to_image(format=fmt, width=w, height=h, scale=max(3, 3000 / w))
+                        else:
+                            image_bytes = export_fig.to_image(format=fmt, scale=1)
+                        prepared["files"][fmt] = image_bytes
+                    except Exception as exc:
+                        prepared["errors"][fmt] = str(exc)
+            st.session_state[state_key] = prepared
+        for fmt, mime in (("png", "image/png"), ("svg", "image/svg+xml"), ("pdf", "application/pdf")):
+            if fmt in prepared.get("files", {}):
+                st.download_button(f"Download {fmt.upper()}", data=prepared["files"][fmt],
+                    file_name=f"{prefix}.{fmt}", mime=mime,
+                    key=_unique_key("dl", prefix, fmt), on_click="ignore")
+            if fmt in prepared.get("errors", {}):
+                st.warning(f"{fmt.upper()} export unavailable: {prepared['errors'][fmt]}")
 
 # Time-series overlay (focus vs peers) — cases & deaths in the current window
 # Draw selected and peer county weekly outcome series using the current analysis units.
@@ -1115,7 +1123,7 @@ def guided_table(df, table_id, **kwargs):
 # Everything inside this indented with block is rendered in the sidebar rather than the main page.
 with st.sidebar:
     st.session_state.pop("active_analysis", None)
-    st.title("RECOVIZ 2.1.1")
+    st.title("RECOVIZ 2.1.2")
     st.header("Step 1: Choose a workspace")
     st.markdown("Click a section to open its workspace. The highlighted button shows your current section. Select the ℹ️ icon beside any section for instructions. Use the settings below to customize your analysis.")
 
