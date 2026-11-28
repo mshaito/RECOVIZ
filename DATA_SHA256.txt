@@ -1,0 +1,3 @@
+a6c25b53f4d96ba1443c8cafc1f19659301fa968925ce7d5f952eb6a27d9272a  data/nyt_weekly.csv.gz
+b994bed0a829e71ccd6ef18bd7e18b92783322808804c64d8e7ed2b6212afdd9  data/chr_min.csv
+b0aecde6748947236e931faeb6a619b89aea0346e54a454239aac76abcd2ef82  data/2023_Gaz_counties_national.txt

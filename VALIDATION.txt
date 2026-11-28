@@ -1,0 +1,7 @@
+RECOVIZ 2.1.0 navigation consolidation
+Python syntax: PASS
+Original top-level analytical functions AST-identical to 2.0.9: PASS (only _unique_key, page_header, page_overview changed; branding function added).
+Existing regression suite: 40 passed
+Data SHA-256: 3/3 match
+Live browser/deployment test: not performed; Streamlit is not installed in validation environment.
+Source SHA-256: 485a17eb6099fe62d5d2ea9e7f0ca14c113a040db7165cd069aa2f7683cd354f

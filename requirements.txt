@@ -1,0 +1,9 @@
+streamlit>=1.44,<2
+numpy>=1.26,<3
+pandas>=2.2,<3
+plotly>=6.1.1,<7
+scikit-learn>=1.4,<2
+umap-learn>=0.5.7,<0.6
+hdbscan>=0.8.40,<0.9
+requests>=2.32,<3
+kaleido>=1,<2
