@@ -1,4 +1,4 @@
-# BEGINNER READING GUIDE (RECOVIZ 2.1.2). Run this file with streamlit run recoviz_v2.py, not by
+# BEGINNER READING GUIDE (RECOVIZ 2.1.4). Run this file with streamlit run recoviz_v2.py, not by
 # executing individual functions. Streamlit reruns the script from top to bottom after most widget
 # interactions. Start by reading the imports, data loaders, feature builder, ranking functions,
 # then the page router at the bottom. The seven page functions connect the calculations to the
@@ -8,7 +8,7 @@
 # the county the user selects; peers are other counties ranked by distance. NaN means missing
 # numeric data, not zero. Comments explain the existing program only; they do not change
 # execution.
-# RECOVIZ 2.1.2 | Beginner-documented interface edition
+# RECOVIZ 2.1.4 | Beginner-documented interface edition
 # Read README.md, USER_GUIDE.md and DEVELOPER_GUIDE.md before modifying the application.
 # Comments describe the current implementation; the historical header below is retained for provenance.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -57,7 +57,7 @@ import streamlit as st
 # and layout.
 import plotly.express as px
 import plotly.graph_objects as go
-# RECOVIZ 2.1.2: explicit chart styling, independent of Streamlit theme.
+# RECOVIZ 2.1.4: explicit chart styling, independent of Streamlit theme.
 import plotly.io as pio
 pio.templates.default = "plotly_white"
 px.defaults.template = "plotly_white"
@@ -295,7 +295,7 @@ def app_branding():
     st.title("🧭 RECOVIZ: Explainable Public Health Visual Analytics")
     st.markdown("*County recommendations, temporal similarity and robustness analysis*")
     st.markdown("👨‍💻 **Developed by [Mohammad Shaito, Ph.D.](https://sites.google.com/view/mohammad-shaito/home)**")
-    st.caption("Version 2.1.2 | Historical U.S. county data")
+    st.caption("Version 2.1.4 | Historical U.S. county data")
 
 def page_header(section_name: str):
     col_h, col_i = st.columns([0.9, 0.1])
@@ -1123,7 +1123,7 @@ def guided_table(df, table_id, **kwargs):
 # Everything inside this indented with block is rendered in the sidebar rather than the main page.
 with st.sidebar:
     st.session_state.pop("active_analysis", None)
-    st.title("RECOVIZ 2.1.2")
+    st.title("RECOVIZ 2.1.4")
     st.header("Step 1: Choose a workspace")
     st.markdown("Click a section to open its workspace. The highlighted button shows your current section. Select the ℹ️ icon beside any section for instructions. Use the settings below to customize your analysis.")
 
@@ -2028,6 +2028,36 @@ def temporal_outcome_label(outcome):
 # BEGINNER: This is a page-rendering function, called by the router when its section is selected.
 # It reads the current settings, creates widgets and sends results to the browser. Defining it
 # does not immediately run its body.
+def plot_temporal_trajectories(wide, focus, peers, gaz, outcome, shape, percap):
+    """Plot observed calendar-week trajectories; DTW is used for ranking, not warping the displayed dates."""
+    ids = [focus] + list(peers)
+    names = _county_labels(gaz, ids)
+    outcome_label = temporal_outcome_label(outcome)
+    unit = 'Within-county z-score (unitless)' if shape else (
+        f'Weekly {outcome} per 100,000 residents' if percap else f'Weekly reported {outcome} (count)')
+    mode = 'Shape-only comparison' if shape else ('Population-normalized comparison' if percap else 'Reported counts')
+    fig = go.Figure()
+    palette = list(dict.fromkeys(_CLUSTER_COLORS + list(px.colors.qualitative.Dark24)))
+    # Reserve red for the focus and draw it last, above the peers.
+    for i in list(range(1, len(ids))) + [0]:
+        fid = ids[i]
+        is_focus = i == 0
+        label = f'{names[i]} ({fid})'
+        fig.add_trace(go.Scatter(x=wide.columns, y=wide.loc[fid].values, mode='lines',
+            name=('Focus: ' if is_focus else '') + label, legendrank=i,
+            line=dict(color='#D62728' if is_focus else palette[(i-1)%len(palette)],
+                      width=4 if is_focus else 2, dash='solid'),
+            opacity=1 if is_focus else 0.8,
+            hovertemplate=label + '<br>Week ending: %{x|%b %d, %Y}<br>' + unit + ': %{y:.3f}<extra></extra>'))
+    fig.update_layout(template='plotly_white', title=dict(text=f'Weekly {outcome_label}: Focus County and Temporal Peers<br><sup>{mode}</sup>'),
+        xaxis_title='Week ending (Sunday)', yaxis_title=unit, legend_title_text='County (FIPS)',
+        height=560, margin=dict(l=80,r=30,t=90,b=70), hovermode='closest',
+        paper_bgcolor='white', plot_bgcolor='white', font=dict(color='#263746'))
+    fig.update_xaxes(showgrid=True, gridcolor='#E6E6E6', automargin=True, tickformat='%b %d, %Y')
+    fig.update_yaxes(showgrid=True, gridcolor='#E6E6E6', automargin=True, zeroline=False)
+    return fig
+
+
 def page_temporal():
     page_header('Temporal Explorer')
     try:
@@ -2070,16 +2100,28 @@ def page_temporal():
             # magnitude.
             wide=wide.sub(wide.mean(axis=1),axis=0).div(wide.std(axis=1,ddof=0),axis=0)
         st.caption('Complete observed trajectories only. DTW permits limited shifts, not forecasting or causal inference.')
+        # Hash the actual analysis inputs so results cannot survive a changed configuration.
+        k = st.session_state.get('k_neighbors', 10)
+        signature = hashlib.sha256(pd.util.hash_pandas_object(wide, index=True).values.tobytes() +
+            repr((tuple(wide.columns), focus, col, radius, shape, k, st.session_state.get('percap', False))).encode()).hexdigest()
         if option_with_info('Run temporal matching', st.button,
             'Ranks counties with complete observed trajectories by constrained DTW distance for the chosen outcome. '
             'Lower distances indicate closer matches under the selected settings. Results are exploratory, '
             'not predictions or evidence of causality.', key='temporal_run'):
             q=wide.loc[focus].values
             d=pd.Series({fid:dtw_distance(q,row.values,radius) for fid,row in wide.iterrows() if fid!=focus},dtype=float).sort_index().sort_values(kind='stable').head(st.session_state.get('k_neighbors',10))
+            st.session_state['temporal_result_v213'] = (signature, d)
+        saved = st.session_state.get('temporal_result_v213')
+        if saved is not None and saved[0] == signature:
+            d = saved[1]
             result=d.rename_axis('FIPS').reset_index(name='DTW distance').merge(gaz[['GEOID','NAME','USPS']],left_on='FIPS',right_on='GEOID').drop(columns='GEOID')
             guided_table(result, 'temporal_peers'); csv_export(result,'temporal_peers')
-            chart=wide.loc[[focus]+d.index.tolist()].T
-            st.line_chart(chart)
+            fig = plot_temporal_trajectories(wide, focus, d.index.tolist(), gaz, col, shape, bool(st.session_state.get('percap', False)))
+            st.plotly_chart(fig, width='stretch', theme=None)
+            fig_download_buttons(fig, f'temporal_{col}_{focus}')
+            st.caption('Lines show the original calendar weeks, not DTW-warped dates.')
+        elif saved is not None:
+            st.session_state.pop('temporal_result_v213', None)
     except Exception as e:
         st.error(str(e))
 
@@ -2183,6 +2225,36 @@ def time_sensitivity_matrices(X, focus, weeks, shifts):
 # BEGINNER: This is a page-rendering function, called by the router when its section is selected.
 # It reads the current settings, creates widgets and sends results to the browser. Defining it
 # does not immediately run its body.
+def robustness_figures(chart, trials, focus_label, mode):
+    """Presentation only: preserve retention statistics and count each Jaccard trial once."""
+    subtitle = f"{focus_label} | {mode} | {len(trials)} valid scenarios"
+    fig = go.Figure(go.Bar(x=chart.percent, y=chart.county, orientation='h',
+        name='Baseline peer retention', marker_color='#0072B2',
+        text=chart.percent.map(lambda v: f'{v:.1f}%'), textposition='auto',
+        customdata=chart[['FIPS','retained_trials','total_trials']].to_numpy(),
+        hovertemplate='%{y}<br>FIPS: %{customdata[0]}<br>Retention: %{x:.1f}%<br>Retained: %{customdata[1]} / %{customdata[2]} scenarios<extra></extra>'))
+    fig.update_layout(title=dict(text='Peer Retention Across Sensitivity Scenarios<br><sup>'+subtitle+'</sup>'),
+        template='plotly_white', showlegend=True, height=max(480,35*len(chart)+170),
+        xaxis=dict(title='Peer retention (%)',range=[0,105],ticksuffix='%',tickvals=[0,20,40,60,80,100]),
+        yaxis=dict(title='Recommended peer county',autorange='reversed',automargin=True),
+        legend=dict(orientation='h',y=-0.18),margin=dict(l=15,r=25,t=85,b=90))
+    # Fixed 0.05-wide bins, with exact agreement in its own category.
+    values = trials.Jaccard.to_numpy(dtype=float)
+    edges = np.linspace(0,1,21)
+    counts, _ = np.histogram(values[values < 1], bins=edges)
+    exact = int(np.sum(values == 1))
+    labels = [f'[{a:.2f}, {b:.2f})' for a,b in zip(edges[:-1],edges[1:])] + ['1.00 (exact)']
+    hist = go.Figure()
+    hist.add_bar(x=labels[:-1],y=counts,name='Partial agreement (Jaccard < 1)',marker_color='#0072B2',hovertemplate='%{x}<br>Scenarios: %{y}<extra></extra>')
+    hist.add_bar(x=[labels[-1]],y=[exact],name='Perfect membership agreement',marker_color='#009E73',hovertemplate='Jaccard = 1<br>Scenarios: %{y}<extra></extra>')
+    hist.update_layout(title=dict(text='Distribution of Jaccard Similarity Across Sensitivity Scenarios<br><sup>'+subtitle+'</sup>'),
+        template='plotly_white',showlegend=True,barmode='overlay',height=520,
+        xaxis=dict(title='Jaccard similarity (0 to 1)',categoryorder='array',categoryarray=labels,tickangle=-55,automargin=True),
+        yaxis=dict(title='Number of sensitivity scenarios',rangemode='tozero',dtick=1 if len(trials)<10 else None),
+        legend=dict(orientation='h',y=-0.40),margin=dict(t=85,b=160))
+    return fig, hist
+
+
 def page_robustness():
     page_header('Robustness Analysis')
     try:
@@ -2272,13 +2344,11 @@ def page_robustness():
             st.write(f'{always} of {len(peers)} baseline peers were retained in every valid scenario. Lowest retention: {least.NAME}, {least.USPS} ({least.retention_frequency:.0%}). Results apply only to the tested settings.')
             guided_table(named,'peer_retention',width='stretch')
             chart=named.assign(county=named.NAME+' ('+named.USPS+')', percent=named.retention_frequency*100)
-            fig=px.bar(chart,x='percent',y='county',orientation='h',text=chart.percent.map(lambda v:f'{v:.0f}%'),hover_data=['FIPS','retained_trials','total_trials'],labels={'percent':'Peer retention (%)','county':'County'})
-            fig.update_layout(height=max(430,35*len(chart)+100),xaxis=dict(range=[0,100],ticksuffix='%'),yaxis=dict(autorange='reversed'),margin=dict(l=15,r=25,t=25,b=35))
-            fig.update_traces(textposition='inside')
+            fig, hist = robustness_figures(chart, trials, _county_labels(gaz, [focus])[0], mode)
             st.plotly_chart(fig,width='stretch', theme=None); fig_download_buttons(fig,'robustness_retention')
-            hist=px.histogram(trials,x='Jaccard',nbins=20,labels={'Jaccard':'Jaccard overlap'})
-            hist.update_layout(xaxis_range=[0,1],yaxis_title='Scenario count')
+            st.caption('100% retention means a baseline peer appeared in every valid sensitivity scenario. It does not establish recommendation accuracy.')
             st.plotly_chart(hist,width='stretch', theme=None); fig_download_buttons(hist,'robustness_jaccard')
+            st.caption('Jaccard similarity of 1 means identical peer membership; ordering may still differ. Exact values of 1 are shown separately from partial agreement.')
             guided_table(trials,'robustness_trials',width='stretch')
             csv_export(trials,'robustness_trials'); csv_export(named,'peer_retention')
             csv_export(pd.DataFrame([{'focus':focus,'start':str(weeks[0].date()),'end':str(weeks[-1].date()),'counties':cohort_size,'metric':metric,'k':k,'weights':str(weights),'peer_ids':','.join(baseline),'seed':42,'per_100k':st.session_state.get('percap',False),'coverage':st.session_state.get('coverage',.6),'active_groups':','.join(sorted(active))}]),'robustness_baseline')
